@@ -1,6 +1,5 @@
-# Member 3 — Hashing + Authentication Modules
+# Hashing + Authentication Modules
 
-Pure Python 3.9+, so nothing needs installing.
 
 **SHA-256, HMAC-SHA256 and PBKDF2 are implemented from scratch** (`sha256.py`, following FIPS 180-4, RFC 2104 and RFC 8018). No hashing library is used in the modules. `hashlib` appears only in the tests, as a reference to prove our output is identical. Authentication is built entirely on this hashing code.
 
