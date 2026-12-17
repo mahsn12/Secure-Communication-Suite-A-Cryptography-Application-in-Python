@@ -1,12 +1,8 @@
-"""RSA session-key wrapping, digital signatures, and PEM serialization.
+"""Public key module: RSA-2048 encryption and digital signatures.
 
-Cryptographic operations take PyCryptodome RsaKey objects and bytes. Use
-load_key() to convert PEM bytes or a file path into a key object.
+Encryption uses the receiver's public key, so only the receiver can decrypt.
+Signing uses the sender's private key, so anyone can check who sent the data.
 """
-
-from os import PathLike
-from pathlib import Path
-from typing import Union
 
 from Crypto.Cipher import PKCS1_OAEP
 from Crypto.Hash import SHA256
@@ -14,68 +10,44 @@ from Crypto.PublicKey import RSA
 from Crypto.Signature import pss
 
 
-KeyPath = Union[str, PathLike]
-
-
 def generate_rsa_keypair(bits=2048):
-    """Return (private_key, public_key) as two RsaKey objects."""
+    """Return a new (private_key, public_key) pair."""
     private_key = RSA.generate(bits)
     return private_key, private_key.public_key()
 
 
-def rsa_encrypt(pub: RSA.RsaKey, data: bytes) -> bytes:
-    """Wrap session-key bytes with RSA-OAEP (SHA-256, MGF1-SHA-256, empty label)."""
-    return PKCS1_OAEP.new(pub.public_key(), hashAlgo=SHA256, label=b"").encrypt(data)
+def key_to_pem(key):
+    """Convert a key to PEM bytes, ready to save or send.
+
+    A private key comes out unprotected: encrypt it before saving it to disk.
+    """
+    return key.export_key()
 
 
-def rsa_decrypt(priv: RSA.RsaKey, data: bytes) -> bytes:
-    """Unwrap session-key bytes. Raise ValueError for invalid OAEP ciphertext."""
-    return PKCS1_OAEP.new(priv, hashAlgo=SHA256, label=b"").decrypt(data)
+def key_from_pem(pem):
+    """Load a private or public key from PEM bytes."""
+    return RSA.import_key(pem)
 
 
-def sign(priv: RSA.RsaKey, data: bytes) -> bytes:
-    """Sign message bytes using RSA-PSS with SHA-256 and a 32-byte salt."""
-    return pss.new(priv, salt_bytes=SHA256.digest_size).sign(SHA256.new(data))
+def rsa_encrypt(public_key, data):
+    """Encrypt a small piece of data, such as an AES key (max 190 bytes for RSA-2048)."""
+    return PKCS1_OAEP.new(public_key, hashAlgo=SHA256).encrypt(data)
 
 
-def verify(pub: RSA.RsaKey, data: bytes, sig: bytes) -> bool:
-    """Verify message and signature bytes, returning False on signature failure."""
-    if not isinstance(sig, bytes):
-        return False
+def rsa_decrypt(private_key, ciphertext):
+    """Return the original bytes, or raise ValueError for a wrong key or modified data."""
+    return PKCS1_OAEP.new(private_key, hashAlgo=SHA256).decrypt(ciphertext)
 
-    verifier = pss.new(pub.public_key(), salt_bytes=SHA256.digest_size)
-    digest = SHA256.new(data)
+
+def sign(private_key, data):
+    """Return an RSA-PSS signature of the data's SHA-256 hash."""
+    return pss.new(private_key).sign(SHA256.new(data))
+
+
+def verify(public_key, data, signature):
+    """Return True only if the key's owner signed exactly this data."""
     try:
-        verifier.verify(digest, sig)
+        pss.new(public_key).verify(SHA256.new(data), signature)
+        return True
     except ValueError:
         return False
-    return True
-
-
-def export_key(key: RSA.RsaKey) -> bytes:
-    """Export an RsaKey as PEM bytes (SPKI public, unencrypted PKCS#8 private)."""
-    return key.export_key(format="PEM", pkcs=8)
-
-
-def save_key(key: RSA.RsaKey, path: KeyPath) -> None:
-    """Write an RsaKey to a PEM file at a str or path-like path.
-
-    Private PEM files contain unencrypted key material. For the encrypted
-    keystore, pass export_key() bytes directly to the keystore's encryption.
-    """
-    Path(path).write_bytes(export_key(key))
-
-
-def load_key(source: Union[bytes, KeyPath]) -> RSA.RsaKey:
-    """Load an unencrypted RSA PEM from bytes or a str or path-like file path.
-
-    Malformed or unsupported key data raises ValueError. File errors propagate.
-    """
-    pem = source if isinstance(source, bytes) else Path(source).read_bytes()
-    pem = pem.strip()
-    if not pem.startswith(b"-----BEGIN "):
-        raise ValueError("Expected an RSA key in PEM format")
-    try:
-        return RSA.import_key(pem)
-    except (ValueError, IndexError, TypeError) as exc:
-        raise ValueError("Invalid or unsupported RSA PEM key") from exc
